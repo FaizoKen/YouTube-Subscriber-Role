@@ -64,6 +64,11 @@ pub enum YouTubeError {
     /// start linking again.
     #[error("Google rejected the sign-in code")]
     CodeRejected,
+    /// Google refuses the account itself: YouTube suspended or closed it.
+    /// Nothing changes on our side until the person sorts it out with
+    /// YouTube, so it is checked again daily, not hourly.
+    #[error("the YouTube account is suspended or closed")]
+    AccountSuspended,
     #[error("YouTube API quota exceeded")]
     QuotaExceeded,
     #[error("YouTube API not found")]
@@ -84,6 +89,10 @@ impl IntoResponse for AppError {
             AppError::YouTube(YouTubeError::TokenExpired | YouTubeError::TokenRevoked) => {
                 (StatusCode::UNAUTHORIZED, "YouTube authorization expired. Please re-link your account.")
             }
+            AppError::YouTube(YouTubeError::AccountSuspended) => (
+                StatusCode::FORBIDDEN,
+                "YouTube has suspended or closed this YouTube account, so it cannot show its subscriptions.",
+            ),
             AppError::YouTube(YouTubeError::QuotaExceeded) => {
                 (StatusCode::TOO_MANY_REQUESTS, "YouTube API quota exceeded. Please try again later.")
             }

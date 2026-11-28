@@ -361,6 +361,13 @@ async fn process_one_subscription(
             tracing::warn!(discord_id, "YouTube token invalid, backing off 24h");
             backoff_subscription_user(&state.pool, &discord_id, Duration::hours(24)).await;
         }
+        Err(YouTubeError::AccountSuspended) => {
+            tracing::info!(
+                discord_id,
+                "YouTube account suspended or closed, backing off 24h"
+            );
+            backoff_subscription_user(&state.pool, &discord_id, Duration::hours(24)).await;
+        }
         Err(e) => {
             exp_backoff_subscription(&state.pool, &discord_id, &channel_id).await;
             tracing::warn!(discord_id, channel_id, "YouTube check failed: {e}");
@@ -647,7 +654,11 @@ async fn process_stats_single(
             )
             .await;
         }
-        Err(YouTubeError::TokenExpired | YouTubeError::TokenRevoked) => {
+        Err(
+            YouTubeError::TokenExpired
+            | YouTubeError::TokenRevoked
+            | YouTubeError::AccountSuspended,
+        ) => {
             backoff_stats_user(&state.pool, &discord_id, Duration::hours(24)).await;
         }
         Err(e) => {

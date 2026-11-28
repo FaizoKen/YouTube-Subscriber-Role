@@ -203,11 +203,14 @@ impl YouTubeClient {
             if body.contains("quotaExceeded") {
                 return Err(YouTubeError::QuotaExceeded);
             }
+            if account_refused(&body) {
+                return Err(YouTubeError::AccountSuspended);
+            }
             // Could also be token revoked
             if body.contains("forbidden") || body.contains("insufficientPermissions") {
                 return Err(YouTubeError::TokenRevoked);
             }
-            return Err(YouTubeError::ApiError(format!("403: {body}")));
+            return Err(YouTubeError::ApiError(format!("403: {}", one_line(&body))));
         }
 
         if status == reqwest::StatusCode::NOT_FOUND {
@@ -216,7 +219,10 @@ impl YouTubeClient {
 
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
-            return Err(YouTubeError::ApiError(format!("{status}: {body}")));
+            return Err(YouTubeError::ApiError(format!(
+                "{status}: {}",
+                one_line(&body)
+            )));
         }
 
         let body: SubscriptionListResponse = resp
@@ -269,15 +275,21 @@ impl YouTubeClient {
             if body.contains("quotaExceeded") {
                 return Err(YouTubeError::QuotaExceeded);
             }
+            if account_refused(&body) {
+                return Err(YouTubeError::AccountSuspended);
+            }
             if body.contains("forbidden") || body.contains("insufficientPermissions") {
                 return Err(YouTubeError::TokenRevoked);
             }
-            return Err(YouTubeError::ApiError(format!("403: {body}")));
+            return Err(YouTubeError::ApiError(format!("403: {}", one_line(&body))));
         }
 
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
-            return Err(YouTubeError::ApiError(format!("{status}: {body}")));
+            return Err(YouTubeError::ApiError(format!(
+                "{status}: {}",
+                one_line(&body)
+            )));
         }
 
         let body: ChannelListResponse = resp
@@ -345,11 +357,14 @@ impl YouTubeClient {
             if body.contains("quotaExceeded") {
                 return Err(YouTubeError::QuotaExceeded);
             }
-            return Err(YouTubeError::ApiError(format!("403: {body}")));
+            return Err(YouTubeError::ApiError(format!("403: {}", one_line(&body))));
         }
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
-            return Err(YouTubeError::ApiError(format!("{status}: {body}")));
+            return Err(YouTubeError::ApiError(format!(
+                "{status}: {}",
+                one_line(&body)
+            )));
         }
 
         let body: ChannelListResponse = resp.json().await.map_err(|e| {
@@ -473,5 +488,58 @@ impl YouTubeClient {
             urlencoding::encode("https://www.googleapis.com/auth/youtube.readonly"),
             state
         )
+    }
+}
+
+/// Google pretty-prints its JSON errors over a dozen lines, and each one
+/// became a separate log line. One line, bounded.
+fn one_line(body: &str) -> String {
+    let joined = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    joined.chars().take(500).collect()
+}
+
+/// Whether a 403 refuses the account itself rather than this request or
+/// token: YouTube suspended or closed the person's account. In Nov 2026 one
+/// suspended account was re-checked hourly, around the clock.
+fn account_refused(body: &str) -> bool {
+    body.contains("authenticatedUserAccountSuspended")
+        || body.contains("authenticatedUserAccountClosed")
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::{account_refused, one_line};
+
+    const SUSPENDED: &str = r#"{
+  "error": {
+    "code": 403,
+    "message": "The YouTube account of the authenticated user is suspended.",
+    "errors": [
+      {
+        "message": "The YouTube account of the authenticated user is suspended.",
+        "domain": "youtube.common",
+        "reason": "authenticatedUserAccountSuspended"
+      }
+    ]
+  }
+}"#;
+
+    #[test]
+    fn a_suspended_account_is_refused_and_a_quota_error_is_not() {
+        assert!(account_refused(SUSPENDED));
+        assert!(!account_refused(
+            r#"{"error":{"code":403,"errors":[{"reason":"quotaExceeded"}]}}"#
+        ));
+        assert!(!account_refused(
+            r#"{"error":{"code":403,"errors":[{"reason":"insufficientPermissions"}]}}"#
+        ));
+    }
+
+    #[test]
+    fn error_bodies_log_as_one_bounded_line() {
+        let line = one_line(SUSPENDED);
+        assert!(!line.contains('\n'));
+        assert!(line.contains(r#""reason": "authenticatedUserAccountSuspended""#));
+        assert!(one_line(&"x ".repeat(5_000)).chars().count() <= 500);
     }
 }
